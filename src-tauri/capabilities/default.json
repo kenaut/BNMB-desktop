@@ -1,0 +1,23 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "桌面端所需的最小权限：系统文件对话框、外部链接、窗口与事件默认能力",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-title",
+    "dialog:allow-save",
+    "dialog:allow-open",
+    "opener:allow-open-url",
+    {
+      "identifier": "http:default",
+      "allow": [
+        { "url": "https://bnmb-apf.pages.dev/api/*" },
+        { "url": "https://bnmb-api.liuhuiquan12022.workers.dev/api/*" },
+        { "url": "https://api.github.com/repos/kenaut/BNMB-desktop/releases/latest" },
+        { "url": "http://localhost:8787/api/*" },
+        { "url": "http://127.0.0.1:8787/api/*" }
+      ]
+    }
+  ]
+}

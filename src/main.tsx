@@ -1,0 +1,27 @@
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import App from "./App";
+import { loadProgress } from "./storage/persistence";
+import { applyFont, loadFont, loadFontScale } from "./theme/font";
+import { applyTheme } from "./theme/theme";
+import { migrateLegacyHistory } from "./training/migrate";
+import { installExternalLinkHandler } from "./desktop/bridge";
+import "./index.css";
+
+// 首次启动：把旧版历史（hennimabi.history.v1）一次性迁移到统一存档（bnmb-progress）
+migrateLegacyHistory();
+
+// 桌面端：所有外部链接交给系统默认浏览器
+installExternalLinkHandler();
+
+// 渲染前先应用主题，避免深色偏好下闪白
+applyTheme(loadProgress().theme);
+
+// 渲染前应用字体偏好，避免开启思源宋体后首屏先闪系统字体
+applyFont(loadFont(), loadFontScale());
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+);

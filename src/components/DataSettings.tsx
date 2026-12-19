@@ -1,0 +1,181 @@
+import { useRef, useState } from "react";
+import {
+  clearProgress,
+  exportFileName,
+  loadProgress,
+  parseImport,
+  serializeProgress,
+} from "../storage/persistence";
+import { applyBackup } from "../storage/backup";
+import { clearWrongBook, loadWrongBook } from "../storage/wrongbook";
+import { clearClassifyProgress, loadClassifyProgress } from "../storage/classifyProgress";
+import {
+  clearClassifyWrongBook,
+  loadClassifyWrongEntries,
+} from "../storage/classifyWrongbook";
+import {
+  clearGrammarProgress,
+  loadGrammarProgress,
+} from "../storage/grammarProgress";
+import {
+  clearGrammarWrongBook,
+  loadGrammarWrongEntries,
+} from "../storage/grammarWrongbook";
+import { clearGrammarCache } from "../grammar/cache";
+import { isDesktop, openBackupFile, saveBackupFile } from "../desktop/bridge";
+
+type Status = { type: "ok" | "error"; text: string } | null;
+
+/** 数据管理：导出 / 导入 / 清除学习数据（只操作本地，不涉及任何服务器） */
+export default function DataSettings({ onChanged }: { onChanged: () => void }) {
+  const [status, setStatus] = useState<Status>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const handleExport = async () => {
+    try {
+      const text = serializeProgress(
+        loadProgress(),
+        loadWrongBook(),
+        loadClassifyProgress(),
+        loadClassifyWrongEntries(),
+        loadGrammarProgress(),
+        loadGrammarWrongEntries(),
+      );
+      const fileName = exportFileName();
+      if (isDesktop()) {
+        const saved = await saveBackupFile(fileName, text);
+        setStatus(
+          saved
+            ? { type: "ok", text: `已保存备份文件：${fileName}` }
+            : { type: "ok", text: "已取消保存。" },
+        );
+        return;
+      }
+      const blob = new Blob([text], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      URL.revokeObjectURL(url);
+      setStatus({ type: "ok", text: "已导出备份文件。" });
+    } catch {
+      setStatus({ type: "error", text: "导出失败，请重试。" });
+    }
+  };
+
+  const handleImportText = async (text: string) => {
+    const result = parseImport(text);
+    if (!result.ok) {
+      setStatus({ type: "error", text: `导入失败：${result.error}` });
+      return;
+    }
+    if (
+      !window.confirm(
+        "导入将覆盖当前全部学习数据（累计统计、连续天数、历史成绩、错题本），确定继续吗？",
+      )
+    ) {
+      setStatus(null);
+      return;
+    }
+    // 备份中包含错题本 / 形辩数据时一并恢复；旧备份没有这些字段则保留本机现有内容
+    if (!applyBackup(result)) {
+      setStatus({ type: "error", text: "导入失败：当前环境无法写入本地存储。" });
+      return;
+    }
+    setStatus({ type: "ok", text: "导入成功，数据已更新。" });
+    onChanged();
+  };
+
+  const handleDesktopImport = async () => {
+    const text = await openBackupFile();
+    if (text === null) {
+      setStatus(null);
+      return;
+    }
+    await handleImportText(text);
+  };
+
+  const handleClear = () => {
+    if (!window.confirm("确定要清除全部学习数据吗？")) return;
+    if (!window.confirm("再次确认：清除后无法恢复（可先导出备份）。真的要清除吗？")) return;
+    clearProgress();
+    clearWrongBook();
+    clearClassifyProgress();
+    clearClassifyWrongBook();
+    clearGrammarProgress();
+    clearGrammarWrongBook();
+    // 语法题库属于可重新下载的缓存，一并清理
+    clearGrammarCache();
+    setStatus({ type: "ok", text: "已清除全部学习数据。" });
+    onChanged();
+  };
+
+  return (
+    <section style={cardStyle}>
+      <h3 style={sectionTitleStyle}>数据管理</h3>
+      <p style={{ margin: "0 0 12px", color: "var(--text-secondary)", fontSize: 13 }}>
+        未登录时数据仅保存在本设备（localStorage）；登录后会自动同步到你的云端账号，TTS API Key 始终只保存在本设备。
+      </p>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <button onClick={() => void handleExport()} style={btnStyle}>导出数据</button>
+        <button
+          onClick={() => (isDesktop() ? void handleDesktopImport() : fileRef.current?.click())}
+          style={btnStyle}
+        >
+          导入数据
+        </button>
+        <button onClick={handleClear} style={{ ...btnStyle, color: "var(--danger)" }}>清除数据</button>
+      </div>
+      {!isDesktop() && (
+        <input
+          ref={fileRef}
+          type="file"
+          accept="application/json,.json"
+          style={{ display: "none" }}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) void file.text().then((text) => handleImportText(text));
+            e.target.value = ""; // 允许重复选择同一文件
+          }}
+        />
+      )}
+      {status && (
+        <p
+          role="status"
+          style={{
+            margin: "12px 0 0",
+            padding: "8px 12px",
+            borderRadius: 6,
+            fontSize: 14,
+            ...(status.type === "ok"
+              ? { backgroundColor: "var(--success-bg)", color: "var(--success)", border: "1px solid var(--success-border)" }
+              : { backgroundColor: "var(--danger-bg)", color: "var(--danger)", border: "1px solid var(--danger)" }),
+          }}
+        >
+          {status.text}
+        </p>
+      )}
+    </section>
+  );
+}
+
+const cardStyle: React.CSSProperties = {
+  backgroundColor: "var(--surface)",
+  border: "1px solid var(--border)",
+  borderRadius: 8,
+  padding: 20,
+};
+
+const sectionTitleStyle: React.CSSProperties = { margin: "0 0 8px", fontSize: 17 };
+
+const btnStyle: React.CSSProperties = {
+  minHeight: 36,
+  padding: "6px 16px",
+  fontSize: 14,
+  border: "1px solid var(--border)",
+  borderRadius: 6,
+  cursor: "pointer",
+  backgroundColor: "var(--surface-subtle)",
+  color: "var(--text)",
+};
