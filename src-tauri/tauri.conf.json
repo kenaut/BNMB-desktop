@@ -48,7 +48,8 @@
     },
     "windows": {
       "nsis": {
-        "languages": ["zh_CN", "en_US"]
+        "languages": ["SimpChinese", "English"],
+        "displayLanguageSelector": true
       }
     },
     "linux": {
