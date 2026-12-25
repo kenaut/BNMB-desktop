@@ -8,6 +8,7 @@ import { loadProgress } from "../storage/persistence";
 import { getInitialTtsConfig, isTtsReady } from "../tts/config";
 import { playSpeech } from "../tts/speech";
 import RubyText from "./RubyText";
+import { KeyHint, useChoiceKeys, usePracticeActionKeys } from "./usePracticeKeys.tsx";
 
 /** 朗读喇叭图标 */
 function SpeakerIcon() {
@@ -95,6 +96,23 @@ export default function ClassifyQuestionCard({
     onAnswered?.(false, "看答案");
   };
 
+  useChoiceKeys({
+    count: question.options.length,
+    onSelect: (index) => {
+      if (result === null) choose(question.options[index]);
+    },
+    onContinue: () => {
+      if (result !== null) onContinue();
+    },
+  });
+
+  usePracticeActionKeys({
+    enabled: result === null,
+    onHint: () => setHintOpen((open) => !open),
+    onReveal: reveal,
+    onSpeak: () => speak(speakText),
+  });
+
   // 判分后聚焦「继续」，回车即可进入下一题
   useEffect(() => {
     if (result !== null) continueRef.current?.focus();
@@ -155,7 +173,7 @@ export default function ClassifyQuestionCard({
             }}
           >
             <SpeakerIcon />
-            朗读
+            朗读<KeyHint>R</KeyHint>
           </button>
         )}
       </div>
@@ -174,9 +192,12 @@ export default function ClassifyQuestionCard({
       </p>
 
       <p style={{ margin: "0 0 8px" }}>请选择它的动词类型：</p>
+      <p style={{ margin: "0 0 8px", fontSize: 12, color: "var(--text-tertiary)" }}>
+        按 1–{question.options.length} 快速作答
+      </p>
 
       <div className="choice-grid">
-        {question.options.map((type) => {
+        {question.options.map((type, index) => {
           const isAnswer = type === question.answer;
           let bg = "var(--surface)";
           let border = "var(--border)";
@@ -204,6 +225,7 @@ export default function ClassifyQuestionCard({
                   : undefined
               }
               style={{
+                position: "relative",
                 fontSize: 22,
                 padding: "14px 8px",
                 backgroundColor: bg,
@@ -214,6 +236,9 @@ export default function ClassifyQuestionCard({
                 opacity: judged && !isAnswer && type !== selected ? 0.55 : 1,
               }}
             >
+              <span style={{ position: "absolute", top: 4, left: 6, fontSize: 11, color: "var(--text-tertiary)" }}>
+                {index + 1}
+              </span>
               {VERB_TYPE_LABELS[type]}
             </button>
           );
@@ -253,12 +278,12 @@ export default function ClassifyQuestionCard({
       <div style={{ marginTop: 16, display: "flex", gap: 8, flexWrap: "wrap" }}>
         {judged ? (
           <button
-            ref={continueRef}
+            ref={continueRef} data-key-continue="true"
             onClick={onContinue}
             className="btn-primary"
             style={{ minWidth: 120 }}
           >
-            {continueLabel}
+            {continueLabel}<KeyHint>Enter</KeyHint>
           </button>
         ) : (
           <>
@@ -267,10 +292,10 @@ export default function ClassifyQuestionCard({
               aria-expanded={hintOpen}
               style={secondaryBtnStyle}
             >
-              {hintOpen ? "收起提示" : "提示"}
+              {hintOpen ? "收起提示" : "提示"}<KeyHint>T</KeyHint>
             </button>
             <button onClick={reveal} style={secondaryBtnStyle}>
-              看答案
+              看答案<KeyHint>K</KeyHint>
             </button>
           </>
         )}

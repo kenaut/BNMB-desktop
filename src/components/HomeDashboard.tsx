@@ -6,6 +6,7 @@ import { syncStatusLabel } from "../sync/status";
 import { useSync } from "../sync/SyncProvider";
 import { FORM_LABELS, type ConjugatableFormId } from "../domain/conjugate";
 import type { VerbLevel } from "../domain/types";
+import type { DirectionMode } from "../quiz/quiz";
 import { filterVerbsByLevels, VERB_LEVELS, verbs } from "../data/verbs";
 import { loadProgress, PROGRESS_CHANGED_EVENT, saveProgress } from "../storage/persistence";
 import type { UserProgress } from "../storage/progress";
@@ -15,18 +16,29 @@ import {
   countMasteredForms,
   FORM_BATCHES,
 } from "../training/mastery";
+import { formatClock, formatPercent } from "../training/format";
 import { toLocalDate } from "../training/streak";
 import { HomeStreakCalendar } from "./StreakCalendar";
 import PracticeHeatmap from "./PracticeHeatmap";
 import { Avatar } from "./Avatar";
-import { AvatarPicker } from "./ProfileCard";
+import { AvatarPicker, StreakFlame } from "./ProfileCard";
+import { DIRECTION_OPTIONS } from "./HomeScreen";
+import DataSettings from "./DataSettings";
 
 interface HomeDashboardProps {
   total: number;
   onStart: () => void;
   onFreePractice: () => void;
-  onCustomStart: (forms: ConjugatableFormId[], levels: VerbLevel[]) => void;
-  onCustomPractice: (forms: ConjugatableFormId[], levels: VerbLevel[]) => void;
+  onCustomStart: (
+    forms: ConjugatableFormId[],
+    levels: VerbLevel[],
+    directionMode: DirectionMode,
+  ) => void;
+  onCustomPractice: (
+    forms: ConjugatableFormId[],
+    levels: VerbLevel[],
+    directionMode: DirectionMode,
+  ) => void;
   onStartClassify?: () => void;
   onOpenGrammar?: () => void;
   onOpenSettings?: () => void;
@@ -44,10 +56,6 @@ export default function HomeDashboard({
   onOpenSettings,
 }: HomeDashboardProps) {
   const [progress, setProgress] = useState(() => loadProgress());
-  const [picking, setPicking] = useState(false);
-  const [selected, setSelected] = useState<ConjugatableFormId[]>([]);
-  const [levels, setLevels] = useState<VerbLevel[]>([...VERB_LEVELS]);
-  const [trainingKind, setTrainingKind] = useState<"verb" | "classify" | "grammar">("verb");
 
   useEffect(() => {
     const refresh = () => setProgress(loadProgress());
@@ -61,6 +69,94 @@ export default function HomeDashboard({
 
   const today = toLocalDate(Date.now());
   const todayCount = progress.recentResults.filter((r) => r.date.startsWith(today)).length;
+
+  return (
+    <div className="home-dashboard">
+      <AccountHeader
+        progress={progress}
+        onProgressChange={setProgress}
+        onOpenSettings={onOpenSettings}
+      />
+
+      <div className="home-stat-grid">
+        <StatCard label="收录动词" value={String(verbs.length)} sub="词库总量" />
+        <StatCard label="今日练习" value={String(todayCount)} sub="今日完成题数" />
+        <StatCard label="连续学习" value={`${progress.streak.current} 天`} sub={`最长 ${progress.streak.longest} 天`} />
+      </div>
+
+      <div className="home-card-grid">
+        <VerbTrainingCard
+          label="今日训练"
+          showKindSelect
+          total={total}
+          onStart={onStart}
+          onFreePractice={onFreePractice}
+          onCustomStart={onCustomStart}
+          onCustomPractice={onCustomPractice}
+          onStartClassify={onStartClassify}
+          onOpenGrammar={onOpenGrammar}
+        />
+        <HomeStreakCalendar />
+      </div>
+
+      <PracticeHeatmap />
+
+      <DataSettings onChanged={() => setProgress(loadProgress())} />
+    </div>
+  );
+}
+
+interface VerbTrainingCardProps {
+  total: number;
+  /** 卡片左上角标签；首页「今日训练」、变形页「变形训练」 */
+  label?: string;
+  /** 首页显示训练类型下拉，变形页固定动词变形 */
+  showKindSelect?: boolean;
+  onStart: () => void;
+  onFreePractice: () => void;
+  onCustomStart: (
+    forms: ConjugatableFormId[],
+    levels: VerbLevel[],
+    directionMode: DirectionMode,
+  ) => void;
+  onCustomPractice: (
+    forms: ConjugatableFormId[],
+    levels: VerbLevel[],
+    directionMode: DirectionMode,
+  ) => void;
+  onStartClassify?: () => void;
+  onOpenGrammar?: () => void;
+}
+
+/** 动词变形训练卡：首页与变形页共用，保证两处视觉与交互一致 */
+export function VerbTrainingCard({
+  total,
+  label = "今日训练",
+  showKindSelect = false,
+  onStart,
+  onFreePractice,
+  onCustomStart,
+  onCustomPractice,
+  onStartClassify,
+  onOpenGrammar,
+}: VerbTrainingCardProps) {
+  const [progress, setProgress] = useState(() => loadProgress());
+  const [picking, setPicking] = useState(false);
+  const [selected, setSelected] = useState<ConjugatableFormId[]>([]);
+  const [levels, setLevels] = useState<VerbLevel[]>([...VERB_LEVELS]);
+  const [directionMode, setDirectionMode] = useState<DirectionMode>("both");
+  const [trainingKind, setTrainingKind] = useState<"verb" | "classify" | "grammar">("verb");
+
+  useEffect(() => {
+    const refresh = () => setProgress(loadProgress());
+    window.addEventListener(PROGRESS_CHANGED_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(PROGRESS_CHANGED_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
+
   const availableForms = useMemo(() => getAvailableForms(progress), [progress]);
   const mastered = countMasteredForms(progress);
   const totalForms = FORM_BATCHES.flat().length;
@@ -87,144 +183,138 @@ export default function HomeDashboard({
     setLevels((prev) => (prev.includes(lv) ? prev.filter((x) => x !== lv) : [...prev, lv]));
 
   return (
-    <div className="home-dashboard">
-      <AccountHeader
-        progress={progress}
-        onProgressChange={setProgress}
-        onOpenSettings={onOpenSettings}
-      />
-
-      <div className="home-stat-grid">
-        <StatCard label="收录动词" value={String(verbs.length)} sub="词库总量" />
-        <StatCard label="今日练习" value={String(todayCount)} sub="今日完成题数" />
-        <StatCard label="连续学习" value={`${progress.streak.current} 天`} sub={`最长 ${progress.streak.longest} 天`} />
+    <section style={{ ...cardStyle, height: "100%" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+        <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>{label}</span>
+        {showKindSelect && (
+          <select
+            value={trainingKind}
+            onChange={(e) => setTrainingKind(e.target.value as typeof trainingKind)}
+            aria-label="训练类型"
+            style={{
+              fontSize: 13,
+              padding: "4px 8px",
+              borderRadius: 6,
+              border: "1px solid var(--border)",
+              backgroundColor: "var(--surface)",
+              color: "var(--text)",
+            }}
+          >
+            <option value="verb">动词变形</option>
+            <option value="classify">形态分辨</option>
+            <option value="grammar">语法活用</option>
+          </select>
+        )}
       </div>
+      <h2 style={{ margin: "8px 0 6px", fontSize: 28, lineHeight: 1.2 }}>
+        {trainingKind === "verb" ? "动词变形" : trainingKind === "classify" ? "形态分辨" : "语法活用"}
+      </h2>
+      <p style={{ margin: "0 0 16px", fontSize: 14, color: "var(--text-secondary)" }}>
+        {trainingKind === "verb"
+          ? `每回合 ${total} 题，随机考查动词与活用形态。`
+          : trainingKind === "classify"
+            ? "判断动词类型，巩固五段・一段・サ变・カ变的分辨。"
+            : "按语法集练习动词接续、语感与易错点。"}
+      </p>
+      {trainingKind === "verb" ? (
+        <div className="home-mode-grid">
+          <button onClick={handleStart} className="btn-primary mode-primary" style={modeButtonStyle}>
+            <strong>闯关模式</strong>
+            <span>计分 · 逐步解锁</span>
+          </button>
+          <button onClick={onFreePractice} style={{ ...modeButtonStyle, ...modeButtonSecondaryStyle }}>
+            <strong>自由模式</strong>
+            <span>不计分 · 不限题数</span>
+          </button>
+          <button
+            onClick={() => setPicking((v) => !v)}
+            style={{ ...modeButtonStyle, ...modeButtonSecondaryStyle }}
+          >
+            <strong>自选变形</strong>
+            <span>指定形态与等级</span>
+          </button>
+        </div>
+      ) : (
+        <button onClick={handleStart} className="btn-primary mode-primary" style={{ width: "100%", padding: "10px 16px", fontSize: 15 }}>
+          开始训练
+        </button>
+      )}
+      <p style={{ margin: "14px 0 0", fontSize: 12, color: "var(--text-tertiary)" }}>
+        已掌握 {mastered} / {totalForms} 种形态
+        {isFree ? " · 自由模式全部形态开放" : ""}
+      </p>
 
-      <div className="home-card-grid">
-        <section style={{ ...cardStyle, height: "100%" }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-            <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>今日训练</span>
-            <select
-              value={trainingKind}
-              onChange={(e) => setTrainingKind(e.target.value as typeof trainingKind)}
-              aria-label="训练类型"
+      {picking && (
+        <div style={{ marginTop: 14, borderTop: "1px solid var(--border-muted)", paddingTop: 14 }}>
+          <p style={{ margin: "0 0 6px", fontSize: 13, color: "var(--text-secondary)" }}>
+            单词等级（当前 {levelPoolCount} 词）
+          </p>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {VERB_LEVELS.map((lv) => (
+              <ChipButton
+                key={lv}
+                active={levels.includes(lv)}
+                onClick={() => toggleLevel(lv)}
+                label={lv}
+              />
+            ))}
+            <button onClick={() => setLevels(allLevelsPicked ? [] : [...VERB_LEVELS])} style={linkBtnStyle}>
+              {allLevelsPicked ? "清空" : "全选"}
+            </button>
+          </div>
+          <p style={{ margin: "12px 0 6px", fontSize: 13, color: "var(--text-secondary)" }}>
+            变形形态
+          </p>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {availableForms.map((f) => (
+              <ChipButton
+                key={f}
+                active={selected.includes(f)}
+                onClick={() => toggleForm(f)}
+                label={FORM_LABELS[f]}
+              />
+            ))}
+            <button onClick={() => setSelected(allPicked ? [] : [...availableForms])} style={linkBtnStyle}>
+              {allPicked ? "清空" : "全选"}
+            </button>
+          </div>
+          <p style={{ margin: "12px 0 6px", fontSize: 13, color: "var(--text-secondary)" }}>
+            出题方向
+          </p>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {DIRECTION_OPTIONS.map((option) => (
+              <ChipButton
+                key={option.value}
+                active={directionMode === option.value}
+                onClick={() => setDirectionMode(option.value)}
+                label={option.label}
+              />
+            ))}
+          </div>
+          <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
+            <button
+              onClick={() => onCustomStart(selected, levels, directionMode)}
+              disabled={!canStart}
+              className="btn-primary mode-primary"
+              style={{ opacity: canStart ? 1 : 0.5 }}
+            >
+              计分训练（{total} 题）
+            </button>
+            <button
+              onClick={() => onCustomPractice(selected, levels, directionMode)}
+              disabled={!canStart}
               style={{
-                fontSize: 13,
-                padding: "4px 8px",
-                borderRadius: 6,
-                border: "1px solid var(--border)",
-                backgroundColor: "var(--surface)",
-                color: "var(--text)",
+                ...cardButtonStyle,
+                opacity: canStart ? 1 : 0.5,
+                cursor: canStart ? "pointer" : "default",
               }}
             >
-              <option value="verb">动词变形</option>
-              <option value="classify">形态分辨</option>
-              <option value="grammar">语法活用</option>
-            </select>
-          </div>
-          <h2 style={{ margin: "8px 0 6px", fontSize: 28, lineHeight: 1.2 }}>
-            {trainingKind === "verb" ? "动词变形" : trainingKind === "classify" ? "形态分辨" : "语法活用"}
-          </h2>
-          <p style={{ margin: "0 0 16px", fontSize: 14, color: "var(--text-secondary)" }}>
-            {trainingKind === "verb"
-              ? `每回合 ${total} 题，随机考查动词与活用形态。`
-              : trainingKind === "classify"
-                ? "判断动词类型，巩固五段・一段・サ变・カ变的分辨。"
-                : "按语法集练习动词接续、语感与易错点。"}
-          </p>
-          {trainingKind === "verb" ? (
-            <div className="home-mode-grid">
-              <button onClick={handleStart} className="btn-primary mode-primary" style={modeButtonStyle}>
-                <strong>闯关模式</strong>
-                <span>计分 · 逐步解锁</span>
-              </button>
-              <button onClick={onFreePractice} style={{ ...modeButtonStyle, ...modeButtonSecondaryStyle }}>
-                <strong>自由模式</strong>
-                <span>不计分 · 不限题数</span>
-              </button>
-              <button
-                onClick={() => setPicking((v) => !v)}
-                style={{ ...modeButtonStyle, ...modeButtonSecondaryStyle }}
-              >
-                <strong>自选变形</strong>
-                <span>指定形态与等级</span>
-              </button>
-            </div>
-          ) : (
-            <button onClick={handleStart} className="btn-primary mode-primary" style={{ width: "100%", padding: "10px 16px", fontSize: 15 }}>
-              开始训练
+              自由练习（不计分）
             </button>
-          )}
-          <p style={{ margin: "14px 0 0", fontSize: 12, color: "var(--text-tertiary)" }}>
-            已掌握 {mastered} / {totalForms} 种形态
-            {isFree ? " · 自由模式全部形态开放" : ""}
-          </p>
-
-          {picking && (
-            <div style={{ marginTop: 14, borderTop: "1px solid var(--border-muted)", paddingTop: 14 }}>
-              <p style={{ margin: "0 0 6px", fontSize: 13, color: "var(--text-secondary)" }}>
-                单词等级（当前 {levelPoolCount} 词）
-              </p>
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                {VERB_LEVELS.map((lv) => (
-                  <ChipButton
-                    key={lv}
-                    active={levels.includes(lv)}
-                    onClick={() => toggleLevel(lv)}
-                    label={lv}
-                  />
-                ))}
-                <button onClick={() => setLevels(allLevelsPicked ? [] : [...VERB_LEVELS])} style={linkBtnStyle}>
-                  {allLevelsPicked ? "清空" : "全选"}
-                </button>
-              </div>
-              <p style={{ margin: "12px 0 6px", fontSize: 13, color: "var(--text-secondary)" }}>
-                变形形态
-              </p>
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                {availableForms.map((f) => (
-                  <ChipButton
-                    key={f}
-                    active={selected.includes(f)}
-                    onClick={() => toggleForm(f)}
-                    label={FORM_LABELS[f]}
-                  />
-                ))}
-                <button onClick={() => setSelected(allPicked ? [] : [...availableForms])} style={linkBtnStyle}>
-                  {allPicked ? "清空" : "全选"}
-                </button>
-              </div>
-              <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
-                <button
-                  onClick={() => onCustomStart(selected, levels)}
-                  disabled={!canStart}
-                  className="btn-primary"
-                  style={{ opacity: canStart ? 1 : 0.5 }}
-                >
-                  计分训练（{total} 题）
-                </button>
-                <button
-                  onClick={() => onCustomPractice(selected, levels)}
-                  disabled={!canStart}
-                  style={{
-                    ...cardButtonStyle,
-                    opacity: canStart ? 1 : 0.5,
-                    cursor: canStart ? "pointer" : "default",
-                  }}
-                >
-                  自由练习（不计分）
-                </button>
-              </div>
-            </div>
-          )}
-        </section>
-
-        <HomeStreakCalendar />
-      </div>
-
-      <PracticeHeatmap />
-
-    </div>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -268,6 +358,7 @@ function AccountHeader({
   const accuracy = progress.totalQuestions > 0
     ? Math.round((progress.correctAnswers / progress.totalQuestions) * 100)
     : 0;
+  const bestAccuracy = progress.recentResults.reduce((m, r) => Math.max(m, r.accuracy), 0);
 
   const reconnect = async () => {
     if (reconnecting) return;
@@ -384,6 +475,12 @@ function AccountHeader({
           </div>
 
           {statusText && <span style={statusChipStyle}>{statusText}</span>}
+          <StreakFlame
+            compact
+            current={progress.streak.current}
+            longest={progress.streak.longest}
+            lastStudyDate={progress.streak.lastStudyDate}
+          />
           {type === "cloud-offline" && (
             <button onClick={() => void reconnect()} disabled={reconnecting} style={smallButtonStyle}>
               {reconnecting ? "连接中…" : "重新连接"}
@@ -404,7 +501,9 @@ function AccountHeader({
           <HeaderStat label="完成局数" value={String(progress.totalSessions)} />
           <HeaderStat label="答题总数" value={String(progress.totalQuestions)} />
           <HeaderStat label="正确率" value={`${accuracy}%`} />
-          <HeaderStat label="连续学习" value={`${progress.streak.current} 天`} />
+          <HeaderStat label="最佳单局" value={formatPercent(bestAccuracy)} />
+          <HeaderStat label="累计用时" value={formatClock(progress.totalElapsedMs)} />
+          <HeaderStat label="连续学习" value={`${progress.streak.current} 天`} sub={`最长 ${progress.streak.longest} 天`} />
         </div>
       </section>
 
@@ -434,11 +533,12 @@ function accountTypeLabel(type: AccountType): string {
   }
 }
 
-function HeaderStat({ label, value }: { label: string; value: string }) {
+function HeaderStat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
     <div style={{ minWidth: 0 }}>
       <div style={{ fontSize: 16, fontWeight: 700, lineHeight: 1.2 }}>{value}</div>
       <div style={{ fontSize: 11, color: "var(--text-tertiary)", marginTop: 2 }}>{label}</div>
+      {sub && <div style={{ fontSize: 11, color: "var(--text-tertiary)" }}>{sub}</div>}
     </div>
   );
 }

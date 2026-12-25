@@ -88,10 +88,20 @@ export async function listSystemFonts(): Promise<string[]> {
 const RELEASES_URL = "https://github.com/kenaut/BNMB-desktop/releases";
 const LATEST_RELEASE_API = "https://api.github.com/repos/kenaut/BNMB-desktop/releases/latest";
 
+export interface ReleaseAsset {
+  name: string;
+  url: string;
+  size: number;
+}
+
 export interface ReleaseInfo {
   version: string;
   url: string;
   publishedAt: string | null;
+  /** Release 正文（更新日志） */
+  body?: string;
+  /** Windows 安装包（优先 NSIS .exe，其次 .msi） */
+  windowsAsset?: ReleaseAsset | null;
 }
 
 /** 查询 GitHub 最新 Release；失败返回 null，不抛异常 */
@@ -111,13 +121,30 @@ export async function checkLatestRelease(): Promise<ReleaseInfo | null> {
       tag_name?: string;
       html_url?: string;
       published_at?: string;
+      body?: string;
+      assets?: Array<{ name?: string; browser_download_url?: string; size?: number }>;
     };
     const version = data.tag_name?.replace(/^v/i, "").trim();
     if (!version) return null;
+    const assets = Array.isArray(data.assets) ? data.assets : [];
+    const toAsset = (a: (typeof assets)[number]): ReleaseAsset | null =>
+      a.name && a.browser_download_url
+        ? { name: a.name, url: a.browser_download_url, size: a.size ?? 0 }
+        : null;
+    const nsis = assets
+      .filter((a) => /\.exe$/i.test(a.name ?? ""))
+      .map(toAsset)
+      .find((a): a is ReleaseAsset => a !== null);
+    const msi = assets
+      .filter((a) => /\.msi$/i.test(a.name ?? ""))
+      .map(toAsset)
+      .find((a): a is ReleaseAsset => a !== null);
     return {
       version,
       url: data.html_url || RELEASES_URL,
       publishedAt: data.published_at ?? null,
+      body: typeof data.body === "string" ? data.body : undefined,
+      windowsAsset: nsis ?? msi ?? null,
     };
   } catch {
     return null;

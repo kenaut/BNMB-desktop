@@ -27,7 +27,8 @@ function describeEntry(entry: WrongEntry): { given: string; target: string } {
 /** 主页错题本：展示错题列表，支持选择练习 / 一键练习 / 手动删除 */
 export default function WrongBook({ onPractice }: WrongBookProps) {
   const [entries, setEntries] = useState<WrongEntry[]>(() => loadWrongEntries());
-  const [expanded, setExpanded] = useState(false);
+  /** 默认展开，进入页面即可看到错题列表与练习入口 */
+  const [expanded, setExpanded] = useState(true);
   const [selected, setSelected] = useState<string[]>([]);
 
   const toggleEntry = (id: string) =>
@@ -52,21 +53,25 @@ export default function WrongBook({ onPractice }: WrongBookProps) {
         textAlign: "left",
       }}
     >
-      <button
-        onClick={() => setExpanded((v) => !v)}
-        aria-expanded={expanded}
-        style={{
-          border: "none",
-          background: "none",
-          color: "var(--accent)",
-          cursor: "pointer",
-          fontSize: 15,
-          fontWeight: 600,
-          padding: 4,
-        }}
-      >
-        {expanded ? "▼" : "▶"} 错题本（{entries.length}）
-      </button>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+        <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>
+          错题本（{entries.length}）
+        </span>
+        <button
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          style={{
+            border: "none",
+            background: "none",
+            color: "var(--accent)",
+            cursor: "pointer",
+            fontSize: 13,
+            padding: 2,
+          }}
+        >
+          {expanded ? "收起" : "展开"}
+        </button>
+      </div>
 
       {expanded && (
         <div className="fade-slide-in" style={{ marginTop: 8 }}>
@@ -103,17 +108,7 @@ export default function WrongBook({ onPractice }: WrongBookProps) {
                 </span>
               </div>
 
-              <ul
-                style={{
-                  listStyle: "none",
-                  margin: 0,
-                  padding: 0,
-                  display: "grid",
-                  gap: 6,
-                  maxHeight: 320,
-                  overflowY: "auto",
-                }}
-              >
+              <ul className="wrongbook-list">
                 {entries.map((entry) => {
                   const { given, target } = describeEntry(entry);
                   const checked = selected.includes(entry.id);

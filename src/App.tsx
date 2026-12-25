@@ -11,9 +11,12 @@ import GrammarTraining from "./components/GrammarTraining";
 import LearnHub from "./components/LearnHub";
 import LeaderboardPage from "./components/LeaderboardPage";
 import SettingsScreen, { ModeSelectModal } from "./components/SettingsScreen";
+import ShopPage from "./components/ShopPage";
 import SyncConflictModal from "./components/SyncConflictModal";
+import { UpdatePromptModal, useWindowsUpdateWatcher } from "./components/UpdateScreen";
 import Training, { type PracticeActivity } from "./training/Training";
 import VerbTable from "./components/VerbTable";
+import { EconomyProvider } from "./economy/EconomyProvider";
 import { loadProgress, saveProgress } from "./storage/persistence";
 import type { PracticeMode } from "./storage/progress";
 import { SyncProvider, useSync } from "./sync/SyncProvider";
@@ -32,6 +35,7 @@ type Tab =
   | "table"
   | "leaderboard"
   | "friends"
+  | "shop"
   | "settings";
 
 /** 标签页切换时淡出 / 淡入的时长（毫秒） */
@@ -47,6 +51,7 @@ const MemoGrammarTraining = memo(GrammarTraining);
 const MemoVerbTable = memo(VerbTable);
 const MemoLeaderboardPage = memo(LeaderboardPage);
 const MemoFriendsPage = memo(FriendsPage);
+const MemoShopPage = memo(ShopPage);
 const MemoSettingsScreen = memo(SettingsScreen);
 
 /** 应用根：登录状态 → 账户模式 → 云同步（本地模式不触发同步） */
@@ -55,7 +60,9 @@ export default function App() {
     <AuthProvider>
       <AccountProvider>
         <SyncProvider>
-          <AppGate />
+          <EconomyProvider>
+            <AppGate />
+          </EconomyProvider>
         </SyncProvider>
       </AccountProvider>
     </AuthProvider>
@@ -124,6 +131,10 @@ function AppShell() {
   immersiveRef.current = immersive;
   const fadingRef = useRef(false);
   const fadeTimerRef = useRef<number | null>(null);
+  /** 从「变形」等页面经训练桥启动训练时，记录训练结束后要返回的标签 */
+  const returnTabRef = useRef<Tab | null>(null);
+  /** 首次从主页启动「形态分辨」时，等形辩页挂载后再触发开局 */
+  const pendingClassifyStartRef = useRef(false);
 
   useEffect(
     () => () => {
@@ -136,10 +147,33 @@ function AppShell() {
     void getDesktopVersion().then(setVersion);
   }, []);
 
+  /** Windows 启动自动检查更新（6 小时节流）；其它平台不触发 */
+  const updateWatcher = useWindowsUpdateWatcher(version);
+
+  useEffect(() => {
+    if (tab === "classify" && pendingClassifyStartRef.current) {
+      pendingClassifyStartRef.current = false;
+      getClassifyStart()?.();
+    }
+  }, [tab]);
+
   const handleImmersiveChange = useCallback(
     (value: boolean, nextActivity: PracticeActivity = "scored") => {
       setImmersive(value);
-      if (value) setActivity(nextActivity);
+      if (value) {
+        setActivity(nextActivity);
+        // 变形页通过训练桥启动的训练由 home 面板承载，需切到 home 才能看到题目；
+        // 形辩 / 活用训练在各自面板内，不做切换
+        if (tabRef.current === "forms") {
+          returnTabRef.current = "forms";
+          setVisited((prev) => (prev.has("home") ? prev : new Set(prev).add("home")));
+          setTab("home");
+        }
+      } else if (returnTabRef.current !== null) {
+        const back = returnTabRef.current;
+        returnTabRef.current = null;
+        setTab(back);
+      }
     },
     [],
   );
@@ -212,7 +246,11 @@ function AppShell() {
                 onImmersiveChange={handleImmersiveChange}
                 onOpenSettings={openSettings}
                 onStartClassify={() => {
-                  getClassifyStart()?.();
+                  if (getClassifyStart()) {
+                    getClassifyStart()?.();
+                  } else {
+                    pendingClassifyStartRef.current = true;
+                  }
                   openTab("classify");
                 }}
                 onOpenGrammar={() => openTab("grammar")}
@@ -260,6 +298,11 @@ function AppShell() {
               <MemoFriendsPage />
             </TabPanel>
           )}
+          {visited.has("shop") && (
+            <TabPanel active={tab === "shop"}>
+              <MemoShopPage />
+            </TabPanel>
+          )}
           {visited.has("settings") && (
             <TabPanel active={tab === "settings"}>
               <MemoSettingsScreen
@@ -272,6 +315,7 @@ function AppShell() {
                 onResetFont={appFont.resetFont}
                 glassEnabled={glass.glass}
                 onGlassChange={glass.changeGlass}
+                updateWatcher={updateWatcher}
               />
             </TabPanel>
           )}
@@ -279,6 +323,16 @@ function AppShell() {
 
         {mode === undefined && <ModeSelectModal onChoose={chooseMode} />}
         <SyncConflictModal />
+        {updateWatcher.info && (
+          <UpdatePromptModal
+            info={updateWatcher.info}
+            downloading={updateWatcher.downloading}
+            progress={updateWatcher.progress}
+            error={updateWatcher.error}
+            onConfirm={() => void updateWatcher.install()}
+            onDismiss={(ignore) => updateWatcher.dismiss(ignore)}
+          />
+        )}
       </main>
     </div>
   );
@@ -369,6 +423,7 @@ const NAV_GROUPS: readonly {
       { tab: "table", label: "动词查询", icon: "search" },
       { tab: "leaderboard", label: "排行榜", icon: "trophy" },
       { tab: "friends", label: "好友", icon: "friends" },
+      { tab: "shop", label: "商城", icon: "shop" },
     ],
   },
   {
@@ -377,7 +432,17 @@ const NAV_GROUPS: readonly {
   },
 ] as const;
 
-type NavIconName = "home" | "learn" | "forms" | "classify" | "grammar" | "search" | "settings" | "trophy" | "friends";
+type NavIconName =
+  | "home"
+  | "learn"
+  | "forms"
+  | "classify"
+  | "grammar"
+  | "search"
+  | "settings"
+  | "trophy"
+  | "friends"
+  | "shop";
 
 /** 简约线性图标（跟随 currentColor，适配深浅色主题） */
 function NavIcon({ name }: { name: NavIconName }) {
@@ -453,6 +518,13 @@ function NavIcon({ name }: { name: NavIconName }) {
           <circle cx="9" cy="8" r="3" />
           <path d="M3.5 19a5.5 5.5 0 0 1 11 0" />
           <path d="M16 5.5a3 3 0 0 1 0 5.8M17 14.5a5.5 5.5 0 0 1 3.5 4.5" />
+        </svg>
+      );
+    case "shop":
+      return (
+        <svg {...props}>
+          <path d="M4 8h16l-1.2 12H5.2L4 8Z" />
+          <path d="M8.5 8V6.5a3.5 3.5 0 0 1 7 0V8" />
         </svg>
       );
     case "settings":

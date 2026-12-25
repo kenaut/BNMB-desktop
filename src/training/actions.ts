@@ -5,13 +5,22 @@
  */
 import type { ConjugatableFormId } from "../domain/conjugate";
 import type { VerbLevel } from "../domain/types";
+import type { DirectionMode } from "../quiz/quiz";
 import type { WrongEntry } from "../storage/wrongbook";
 
 export interface TrainingActions {
   start: () => void;
   free: () => void;
-  customStart: (forms: ConjugatableFormId[], levels: VerbLevel[]) => void;
-  customPractice: (forms: ConjugatableFormId[], levels: VerbLevel[]) => void;
+  customStart: (
+    forms: ConjugatableFormId[],
+    levels: VerbLevel[],
+    directionMode: DirectionMode,
+  ) => void;
+  customPractice: (
+    forms: ConjugatableFormId[],
+    levels: VerbLevel[],
+    directionMode: DirectionMode,
+  ) => void;
   wrong: (entries: WrongEntry[]) => void;
 }
 

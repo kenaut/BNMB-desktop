@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { PROGRESS_CHANGED_EVENT, loadProgress } from "../storage/persistence";
+import type { RepairChallenge } from "../api/client";
+import { useEconomy } from "../economy/EconomyProvider";
 import { loadCheckins } from "../storage/checkins";
+import { loadProgress, PROGRESS_CHANGED_EVENT } from "../storage/persistence";
 import { toLocalDate } from "../training/streak";
 import {
   buildMonthGrid,
@@ -12,34 +14,53 @@ import {
 } from "../training/streakCalendar";
 
 interface StreakCalendarProps {
-  /** 当前连续学习天数 */
   current: number;
-  /** 历史最长连续天数 */
   longest: number;
-  /** 最后学习日（YYYY-MM-DD） */
   lastStudyDate: string | null;
   /** 弹窗模式必须提供；内联展示时省略 */
   onClose?: () => void;
-  /** 主页内联展示：不套遮罩、不显示关闭按钮 */
+  onStartChallenge?: (challenge: RepairChallenge) => void;
+  /** 主页内联展示：不套遮罩、不显示关闭按钮与补签入口 */
   inline?: boolean;
 }
 
+const REPAIR_WINDOW_DAYS = 30;
+
+function dateToUtcMs(date: string): number {
+  const [y, m, d] = date.split("-").map(Number);
+  return Date.UTC(y, m - 1, d);
+}
+
 /**
- * 连胜日历：按月展示打卡记录。
+ * 连胜日历：按月展示打卡记录，并支持对符合条件的历史漏签日期发起补签挑战。
  * - 火焰色：当前连胜区间
- * - 蓝色：本月其他已学习日期
- * - 描边：今天
+ * - 蓝色：已学习日期
+ * - 虚线描边：可补签日期
+ * - 实线描边：今天
  */
 export default function StreakCalendar({
   current,
   longest,
   lastStudyDate,
   onClose,
+  onStartChallenge,
   inline = false,
 }: StreakCalendarProps) {
+  const { wallet, makeupCards, canTransact, startRepair } = useEconomy();
   const today = toLocalDate(Date.now());
   const [view, setView] = useState(() => parseMonthOf(today));
-  const checkins = useMemo(() => new Set(loadCheckins()), []);
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const checkins = useMemo(
+    () => new Set(wallet?.checkins?.length ? wallet.checkins : loadCheckins()),
+    [wallet],
+  );
+  const repaired = useMemo(
+    () => new Set((wallet?.repairs ?? []).map((r) => r.targetDate)),
+    [wallet],
+  );
   const streakDates = useMemo(
     () => currentStreakDates(lastStudyDate, current),
     [lastStudyDate, current],
@@ -47,165 +68,43 @@ export default function StreakCalendar({
   const cells = useMemo(() => buildMonthGrid(view.year, view.month), [view]);
   const monthCount = countMonthCheckins(checkins, view.year, view.month);
   const todayMonth = parseMonthOf(today);
-  /** 不允许翻到未来月份 */
   const atCurrentMonth = view.year === todayMonth.year && view.month === todayMonth.month;
+
+  const canRepairDate = (date: string): boolean => {
+    if (!canTransact || checkins.has(date) || repaired.has(date)) return false;
+    const diff = Math.round((dateToUtcMs(today) - dateToUtcMs(date)) / 86_400_000);
+    return diff >= 1 && diff <= REPAIR_WINDOW_DAYS;
+  };
 
   useEffect(() => {
     if (inline || !onClose) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape" && !starting) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [inline, onClose]);
+  }, [inline, onClose, starting]);
 
-  const body = (
-    <>
-      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12 }}>
-        <h2 style={{ margin: 0, fontSize: inline ? 15 : 18 }}>连胜日历</h2>
-        {!inline && onClose && (
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="关闭"
-            style={{
-              border: "none",
-              background: "none",
-              color: "var(--text-secondary)",
-              cursor: "pointer",
-              fontSize: 20,
-              lineHeight: 1,
-              padding: 4,
-            }}
-          >
-            ×
-          </button>
-        )}
-      </div>
-      <p style={{ margin: inline ? "2px 0 0" : "4px 0 0", fontSize: inline ? 12 : 13, color: "var(--text-secondary)" }}>
-        {inline
-          ? `🔥 ${current} 天 · 最长 ${longest} 天 · 本月 ${monthCount} 天`
-          : `🔥 当前 ${current} 天 · 最长 ${longest} 天 · 累计打卡 ${checkins.size} 天`}
-      </p>
-
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          marginTop: inline ? 6 : 16,
-        }}
-      >
-        <button
-          type="button"
-          onClick={() => setView((v) => shiftMonth(v.year, v.month, -1))}
-          aria-label="上个月"
-          style={inline ? { ...navBtnStyle, width: 24, height: 24, fontSize: 15 } : navBtnStyle}
-        >
-          ‹
-        </button>
-        <span style={{ fontSize: inline ? 13 : 15, fontWeight: 600 }}>
-          {view.year} 年 {view.month + 1} 月
-        </span>
-        <button
-          type="button"
-          onClick={() => setView((v) => shiftMonth(v.year, v.month, 1))}
-          aria-label="下个月"
-          disabled={atCurrentMonth}
-          style={{
-            ...(inline ? { ...navBtnStyle, width: 24, height: 24, fontSize: 15 } : navBtnStyle),
-            opacity: atCurrentMonth ? 0.35 : 1,
-          }}
-        >
-          ›
-        </button>
-      </div>
-
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(7, 1fr)",
-          gap: inline ? 2 : 4,
-          marginTop: inline ? 6 : 10,
-        }}
-      >
-        {WEEKDAY_LABELS.map((label) => (
-          <span
-            key={label}
-            style={{
-              textAlign: "center",
-              fontSize: inline ? 11 : 12,
-              color: "var(--text-tertiary)",
-              padding: inline ? "2px 0" : "4px 0",
-            }}
-          >
-            {label}
-          </span>
-        ))}
-        {cells.map((date, index) => {
-          if (!date) return <span key={`blank-${index}`} />;
-          const inStreak = streakDates.has(date);
-          const checked = checkins.has(date);
-          const isToday = date === today;
-          return (
-            <span
-              key={date}
-              title={date}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                width: inline ? 24 : undefined,
-                height: inline ? 24 : undefined,
-                aspectRatio: inline ? undefined : "1 / 1",
-                justifySelf: "center",
-                borderRadius: "50%",
-                fontSize: inline ? 11 : 13,
-                fontWeight: checked ? 700 : 400,
-                color: inStreak
-                  ? "#fff"
-                  : checked
-                    ? "var(--accent)"
-                    : "var(--text-tertiary)",
-                backgroundColor: inStreak
-                  ? "var(--flame-outer)"
-                  : checked
-                    ? "var(--accent-bg)"
-                    : "transparent",
-                border: isToday
-                  ? `${inline ? 1 : 1.5}px solid var(--accent)`
-                  : `${inline ? 1 : 1.5}px solid transparent`,
-              }}
-            >
-              {Number(date.slice(8))}
-            </span>
-          );
-        })}
-      </div>
-
-      {!inline && (
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 12,
-            marginTop: 12,
-            fontSize: 12,
-            color: "var(--text-secondary)",
-            flexWrap: "wrap",
-          }}
-        >
-          <span>本月学习 {monthCount} 天</span>
-          <span style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <Legend color="var(--flame-outer)" label="当前连胜" />
-            <Legend color="var(--accent-bg)" label="已学习" />
-            <Legend color="transparent" label="今天" ring />
-          </span>
-        </div>
-      )}
-    </>
-  );
+  const beginRepair = async () => {
+    if (!selectedDate || starting) return;
+    setStarting(true);
+    setError(null);
+    try {
+      const challenge = await startRepair(selectedDate);
+      onClose?.();
+      onStartChallenge?.(challenge);
+    } catch (err) {
+      const code = err instanceof Error ? err.message : "";
+      setError(
+        code === "no_makeup_card"
+          ? "补签卡不足，请到商城兑换。"
+          : code === "already_checked_in" || code === "already_repaired"
+            ? "该日期已补签或已打卡。"
+            : "发起补签失败，请稍后重试。",
+      );
+      setStarting(false);
+    }
+  };
 
   if (inline) {
     return (
@@ -220,7 +119,93 @@ export default function StreakCalendar({
           height: "100%",
         }}
       >
-        {body}
+        <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12 }}>
+          <h2 style={{ margin: 0, fontSize: 15 }}>连胜日历</h2>
+        </div>
+        <p style={{ margin: "2px 0 0", fontSize: 12, color: "var(--text-secondary)" }}>
+          🔥 {current} 天 · 最长 {longest} 天 · 本月 {monthCount} 天
+        </p>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 6 }}>
+          <button
+            type="button"
+            onClick={() => setView((v) => shiftMonth(v.year, v.month, -1))}
+            aria-label="上个月"
+            style={{ ...navBtnStyle, width: 24, height: 24, fontSize: 15 }}
+          >
+            ‹
+          </button>
+          <span style={{ fontSize: 13, fontWeight: 600 }}>
+            {view.year} 年 {view.month + 1} 月
+          </span>
+          <button
+            type="button"
+            onClick={() => setView((v) => shiftMonth(v.year, v.month, 1))}
+            aria-label="下个月"
+            disabled={atCurrentMonth}
+            style={{
+              ...navBtnStyle,
+              width: 24,
+              height: 24,
+              fontSize: 15,
+              opacity: atCurrentMonth ? 0.35 : 1,
+            }}
+          >
+            ›
+          </button>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 2, marginTop: 6 }}>
+          {WEEKDAY_LABELS.map((label) => (
+            <span
+              key={label}
+              style={{
+                textAlign: "center",
+                fontSize: 11,
+                color: "var(--text-tertiary)",
+                padding: "2px 0",
+              }}
+            >
+              {label}
+            </span>
+          ))}
+          {cells.map((date, index) => {
+            if (!date) return <span key={`blank-${index}`} />;
+            const inStreak = streakDates.has(date);
+            const checked = checkins.has(date);
+            const isToday = date === today;
+            return (
+              <span
+                key={date}
+                title={date}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  width: 24,
+                  height: 24,
+                  justifySelf: "center",
+                  borderRadius: "50%",
+                  fontSize: 11,
+                  fontWeight: checked ? 700 : 400,
+                  color: inStreak
+                    ? "#fff"
+                    : checked
+                      ? "var(--accent)"
+                      : "var(--text-tertiary)",
+                  backgroundColor: inStreak
+                    ? "var(--flame-outer)"
+                    : checked
+                      ? "var(--accent-bg)"
+                      : "transparent",
+                  border: isToday
+                    ? "1px solid var(--accent)"
+                    : "1px solid transparent",
+                }}
+              >
+                {Number(date.slice(8))}
+              </span>
+            );
+          })}
+        </div>
       </section>
     );
   }
@@ -228,7 +213,7 @@ export default function StreakCalendar({
   return (
     <div
       className="overlay-fade"
-      onClick={onClose}
+      onClick={() => !starting && onClose?.()}
       style={{
         position: "fixed",
         inset: 0,
@@ -252,15 +237,193 @@ export default function StreakCalendar({
           padding: 20,
           maxWidth: 420,
           width: "100%",
+          maxHeight: "92vh",
+          overflowY: "auto",
         }}
       >
-        {body}
+        <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12 }}>
+          <h2 style={{ margin: 0, fontSize: 18 }}>连胜日历</h2>
+          <button
+            type="button"
+            onClick={() => onClose?.()}
+            aria-label="关闭"
+            style={{
+              border: "none",
+              background: "none",
+              color: "var(--text-secondary)",
+              cursor: "pointer",
+              fontSize: 20,
+              lineHeight: 1,
+              padding: 4,
+            }}
+          >
+            ×
+          </button>
+        </div>
+        <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+          🔥 当前 {current} 天 · 最长 {longest} 天 · 累计打卡 {checkins.size} 天
+        </p>
+
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            marginTop: 16,
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setView((v) => shiftMonth(v.year, v.month, -1))}
+            aria-label="上个月"
+            style={navBtnStyle}
+          >
+            ‹
+          </button>
+          <span style={{ fontSize: 15, fontWeight: 600 }}>
+            {view.year} 年 {view.month + 1} 月
+          </span>
+          <button
+            type="button"
+            onClick={() => setView((v) => shiftMonth(v.year, v.month, 1))}
+            aria-label="下个月"
+            disabled={atCurrentMonth}
+            style={{ ...navBtnStyle, opacity: atCurrentMonth ? 0.35 : 1 }}
+          >
+            ›
+          </button>
+        </div>
+
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(7, 1fr)",
+            gap: 4,
+            marginTop: 12,
+          }}
+        >
+          {WEEKDAY_LABELS.map((label) => (
+            <span
+              key={label}
+              style={{
+                textAlign: "center",
+                fontSize: 12,
+                color: "var(--text-tertiary)",
+                padding: "4px 0",
+              }}
+            >
+              {label}
+            </span>
+          ))}
+          {cells.map((date, index) => {
+            if (!date) return <span key={`blank-${index}`} />;
+            const inStreak = streakDates.has(date);
+            const checked = checkins.has(date);
+            const isToday = date === today;
+            const repairable = canRepairDate(date);
+            const selected = selectedDate === date;
+            return (
+              <button
+                key={date}
+                type="button"
+                title={repairable ? `${date}（可补签）` : date}
+                disabled={!repairable}
+                onClick={() => setSelectedDate(selected ? null : date)}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  aspectRatio: "1 / 1",
+                  borderRadius: "50%",
+                  fontSize: 13,
+                  fontWeight: checked ? 700 : 400,
+                  color: inStreak
+                    ? "#fff"
+                    : checked
+                      ? "var(--accent)"
+                      : repairable
+                        ? "var(--warning-text)"
+                        : "var(--text-tertiary)",
+                  backgroundColor: inStreak
+                    ? "var(--flame-outer)"
+                    : checked
+                      ? "var(--accent-bg)"
+                      : selected
+                        ? "var(--warning-bg)"
+                        : "transparent",
+                  border: selected
+                    ? "2px solid var(--warning)"
+                    : isToday
+                      ? "1.5px solid var(--accent)"
+                      : repairable
+                        ? "1.5px dashed var(--warning)"
+                        : "1.5px solid transparent",
+                  cursor: repairable ? "pointer" : "default",
+                  padding: 0,
+                  font: "inherit",
+                }}
+              >
+                {Number(date.slice(8))}
+              </button>
+            );
+          })}
+        </div>
+
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            marginTop: 14,
+            fontSize: 12,
+            color: "var(--text-secondary)",
+            flexWrap: "wrap",
+          }}
+        >
+          <span>本月学习 {monthCount} 天</span>
+          <span style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Legend color="var(--flame-outer)" label="当前连胜" />
+            <Legend color="var(--accent-bg)" label="已学习" />
+            <Legend color="transparent" label="可补签" ring />
+          </span>
+        </div>
+
+        {selectedDate && (
+          <div
+            style={{
+              marginTop: 14,
+              padding: "12px 14px",
+              borderRadius: 8,
+              border: "1px solid var(--warning)",
+              backgroundColor: "var(--warning-bg)",
+              display: "grid",
+              gap: 8,
+            }}
+          >
+            <div style={{ fontSize: 13, color: "var(--warning-text)" }}>
+              补签 {selectedDate}：消耗 1 张补签卡（当前持有 {canTransact ? makeupCards : 0} 张），需先完成 20 题挑战。
+            </div>
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={!canTransact || makeupCards < 1 || starting}
+              onClick={() => void beginRepair()}
+              style={{ opacity: canTransact && makeupCards >= 1 && !starting ? 1 : 0.5 }}
+            >
+              {starting ? "正在发起…" : "开始补签挑战"}
+            </button>
+          </div>
+        )}
+        {error && (
+          <p style={{ margin: "10px 0 0", fontSize: 13, color: "var(--danger)" }}>{error}</p>
+        )}
       </div>
     </div>
   );
 }
 
-/** 主页内联卡片：随学习进度变化自动刷新 */
+/** 主页内联卡片：随学习进度变化自动刷新；点击火焰仍可打开完整补签日历 */
 export function HomeStreakCalendar() {
   const [progress, setProgress] = useState(() => loadProgress());
 
@@ -293,7 +456,7 @@ function Legend({ color, label, ring }: { color: string; label: string; ring?: b
           height: 10,
           borderRadius: "50%",
           backgroundColor: color,
-          border: ring ? "1.5px solid var(--accent)" : "none",
+          border: ring ? "1.5px dashed var(--warning)" : "none",
           display: "inline-block",
         }}
       />

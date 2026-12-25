@@ -29,6 +29,8 @@ import { getTtsProvider, TTS_PROVIDERS, type TtsProviderId } from "../tts/provid
 import { playSpeech } from "../tts/speech";
 import { getSystemTtsStatus, type SystemTtsStatus } from "../tts/systemSpeech";
 import { checkUpdateAndOpen, getDesktopVersion, listSystemFonts } from "../desktop/bridge";
+import { isWindowsDesktop } from "../desktop/updater";
+import UpdateScreen, { type UpdateWatcherState } from "./UpdateScreen";
 
 const MODE_INFO: Record<PracticeMode, { title: string; desc: string }> = {
   adventure: {
@@ -62,6 +64,11 @@ const PREF_ITEMS: Array<{ key: keyof Preferences; title: string; desc: string }>
     key: "showSpecialTag",
     title: "特例标签",
     desc: "标注特殊变化（如 行く 的促音便例外、ある 的特殊否定与可能形）。",
+  },
+  {
+    key: "showGrammarTranslation",
+    title: "语法句意",
+    desc: "在语法活用题中显示句子的中文意思（不泄露填空答案）。",
   },
 ];
 
@@ -326,6 +333,8 @@ interface SettingsScreenProps {
   /** 液态玻璃外观（默认关闭，关闭时使用原外观） */
   glassEnabled: boolean;
   onGlassChange: (enabled: boolean) => void;
+  /** Windows 自动更新 watcher（由 App 顶层统一持有，避免重复检查与弹窗） */
+  updateWatcher?: UpdateWatcherState;
 }
 
 /** TTS 表单字段样式 */
@@ -531,7 +540,13 @@ export default function SettingsScreen({
   onResetFont,
   glassEnabled,
   onGlassChange,
+  updateWatcher,
 }: SettingsScreenProps) {
+  const [isWindows, setIsWindows] = useState(false);
+
+  useEffect(() => {
+    void isWindowsDesktop().then(setIsWindows);
+  }, []);
   const [page, setPage] = useState<
     | "main"
     | "profile"
@@ -541,6 +556,7 @@ export default function SettingsScreen({
     | "volume"
     | "tts"
     | "about"
+    | "update"
   >("main");
   // 子页面切换：先淡出当前页，再切换并淡入新页面（与网页端一致）
   const [pageFading, setPageFading] = useState(false);
@@ -598,6 +614,10 @@ export default function SettingsScreen({
   }, []);
 
   const handleCheckUpdate = async () => {
+    if (isWindows) {
+      goPage("update");
+      return;
+    }
     setUpdateMessage("正在检查更新…");
     const release = await checkUpdateAndOpen(version);
     setUpdateMessage(
@@ -800,6 +820,19 @@ export default function SettingsScreen({
     );
   }
 
+  if (page === "update" && updateWatcher) {
+    return (
+      <div style={pageStyle}>
+        <PageHeader
+          title="检查更新"
+          desc="Windows 端检测到新版本后可一键自动更新并重启。"
+          onBack={() => goPage("main")}
+        />
+        <UpdateScreen currentVersion={version} watcher={updateWatcher} />
+      </div>
+    );
+  }
+
   if (page === "general") {
     return (
       <div style={pageStyle}>
@@ -824,7 +857,7 @@ export default function SettingsScreen({
               </RowIcon>
             }
             title="界面外观"
-            desc="浅色 / 深色 / 跟随系统，液态玻璃与字体"
+            desc="7 种配色、字体字号与液态玻璃"
             trailing={THEME_LABELS[themeMode]}
             onClick={() => goPage("appearance")}
           />
@@ -1444,7 +1477,8 @@ export default function SettingsScreen({
             </RowIcon>
           }
           title="检查更新"
-          desc="查询 GitHub 最新版本并打开发布页"
+          desc={isWindows ? "检测新版本并一键自动更新重启" : "查询 GitHub 最新版本并打开发布页"}
+          trailingAccent={Boolean(isWindows && updateWatcher?.info)}
           trailing={version ? `当前 v${version}` : undefined}
           onClick={() => void handleCheckUpdate()}
         />

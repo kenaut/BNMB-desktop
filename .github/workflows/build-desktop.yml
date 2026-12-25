@@ -83,3 +83,12 @@ jobs:
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: artifacts/**/*
+
+      - name: Sync Chinese release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          FILE="docs/releases/${GITHUB_REF_NAME}.md"
+          if [ -f "$FILE" ]; then
+            gh release edit "$GITHUB_REF_NAME" --notes-file "$FILE"
+          fi

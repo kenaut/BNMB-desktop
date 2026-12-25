@@ -10,6 +10,7 @@ import { getInitialTtsConfig, isTtsReady } from "../tts/config";
 import { playSpeech } from "../tts/speech";
 import RubyText from "./RubyText";
 import { useImeEnter } from "./useImeEnter";
+import { KeyHint, useChoiceKeys, usePracticeActionKeys } from "./usePracticeKeys.tsx";
 
 /** 次要按钮（提示 / 看答案）样式 */
 const secondaryBtnStyle: React.CSSProperties = {
@@ -46,6 +47,8 @@ interface QuestionCardProps {
   onContinue: () => void;
   /** 继续按钮文案（训练中最后一题传「查看结果」） */
   continueLabel?: string;
+  /** 是否允许「提示 / 看答案」（补签挑战必须为 false） */
+  allowAssist?: boolean;
 }
 
 /** 单个题目的作答卡片：输入 → 即时判分 → 继续。自由练习与训练回合共用。 */
@@ -54,6 +57,7 @@ export default function QuestionCard({
   onAnswered,
   onContinue,
   continueLabel = "下一题",
+  allowAssist = true,
 }: QuestionCardProps) {
   const [input, setInput] = useState("");
   const [result, setResult] = useState<boolean | null>(null);
@@ -107,6 +111,24 @@ export default function QuestionCard({
   };
 
   const ime = useImeEnter(() => (result === null ? check() : onContinue()));
+
+  useChoiceKeys({
+    count: question.options?.length ?? 0,
+    enabled: isChoice,
+    onSelect: (index) => {
+      if (result === null) choose(index);
+    },
+    onContinue: () => {
+      if (result !== null) onContinue();
+    },
+  });
+
+  usePracticeActionKeys({
+    enabled: result === null,
+    onHint: allowAssist ? () => setHintOpen((open) => !open) : undefined,
+    onReveal: allowAssist ? () => reveal() : undefined,
+    onSpeak: speakGiven,
+  });
 
   // 提示内容：当前形态的变形教程 + 同类演示动词的示例（排除本题动词，避免直接给出答案）
   const rule = formRule(question.form, question.verb.type);
@@ -203,11 +225,14 @@ export default function QuestionCard({
               color: "var(--accent)",
               cursor: "pointer",
               padding: 4,
-              lineHeight: 0,
+              lineHeight: 1,
               borderRadius: 6,
+              display: "inline-flex",
+              alignItems: "center",
             }}
           >
             <SpeakerIcon />
+            <KeyHint>R</KeyHint>
           </button>
         )}
       </div>
@@ -251,6 +276,10 @@ export default function QuestionCard({
       </p>
 
       {isChoice && question.options ? (
+        <>
+        <p style={{ margin: "0 0 8px", fontSize: 12, color: "var(--text-tertiary)" }}>
+          按 1–{question.options.length} 快速作答
+        </p>
         <div className="choice-grid">
           {question.options.map((opt, i) => {
             const isAnswer =
@@ -282,6 +311,7 @@ export default function QuestionCard({
                     : undefined
                 }
                 style={{
+                  position: "relative",
                   fontSize: 22,
                   padding: "12px 8px",
                   backgroundColor: bg,
@@ -292,11 +322,15 @@ export default function QuestionCard({
                   opacity: judged && !isAnswer && i !== selected ? 0.55 : 1,
                 }}
               >
+                <span style={{ position: "absolute", top: 4, left: 6, fontSize: 11, color: "var(--text-tertiary)" }}>
+                  {i + 1}
+                </span>
                 <RubyText kanji={opt.kanji} kana={opt.kana} showReading={prefs.showFurigana} />
               </button>
             );
           })}
         </div>
+        </>
       ) : (
         <input
           autoFocus
@@ -319,6 +353,7 @@ export default function QuestionCard({
         />
       )}
 
+      {allowAssist && (
       <div
         className={hintOpen && result === null ? "expandable expandable-open" : "expandable"}
         aria-hidden={!(hintOpen && result === null)}
@@ -355,6 +390,7 @@ export default function QuestionCard({
           </div>
         </div>
       </div>
+      )}
 
       <div style={{ marginTop: 16, display: "flex", gap: 8, flexWrap: "wrap" }}>
         {result === null ? (
@@ -366,23 +402,27 @@ export default function QuestionCard({
                 className="btn-primary"
                 style={{ minWidth: 120 }}
               >
-                检查
+                检查<KeyHint>Enter</KeyHint>
               </button>
             )}
-            <button
-              onClick={() => setHintOpen((open) => !open)}
-              aria-expanded={hintOpen}
-              style={secondaryBtnStyle}
-            >
-              {hintOpen ? "收起提示" : "提示"}
-            </button>
-            <button onClick={reveal} style={secondaryBtnStyle}>
-              看答案
-            </button>
+            {allowAssist && (
+              <>
+                <button
+                  onClick={() => setHintOpen((open) => !open)}
+                  aria-expanded={hintOpen}
+                  style={secondaryBtnStyle}
+                >
+                  {hintOpen ? "收起提示" : "提示"}<KeyHint>T</KeyHint>
+                </button>
+                <button onClick={reveal} style={secondaryBtnStyle}>
+                  看答案<KeyHint>K</KeyHint>
+                </button>
+              </>
+            )}
           </>
         ) : (
-          <button ref={continueRef} onClick={onContinue} className="btn-primary" style={{ minWidth: 120 }}>
-            {continueLabel}
+          <button ref={continueRef} data-key-continue="true" onClick={onContinue} className="btn-primary" style={{ minWidth: 120 }}>
+            {continueLabel}<KeyHint>Enter</KeyHint>
           </button>
         )}
       </div>

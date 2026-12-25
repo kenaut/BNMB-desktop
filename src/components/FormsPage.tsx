@@ -1,8 +1,9 @@
 import { DEFAULT_QUESTION_COUNT } from "../training/session";
 import { getTrainingActions } from "../training/actions";
-import HomeScreen from "./HomeScreen";
+import { VerbTrainingCard } from "./HomeDashboard";
 import WrongBook from "./WrongBook";
 import RecentPracticeCard from "./RecentPracticeCard";
+import StatsScreen from "./StatsScreen";
 
 /** 变形页：原主页的变形管理 + 错题本 + 练习记录 */
 export default function FormsPage() {
@@ -17,18 +18,25 @@ export default function FormsPage() {
         </p>
       </header>
 
-      <HomeScreen
-        total={DEFAULT_QUESTION_COUNT}
-        onStart={() => actions()?.start()}
-        onFreePractice={() => actions()?.free()}
-        onCustomStart={(forms, levels) => actions()?.customStart(forms, levels)}
-        onCustomPractice={(forms, levels) => actions()?.customPractice(forms, levels)}
-      />
-
       <div className="home-card-grid">
-        <WrongBook onPractice={(entries) => actions()?.wrong(entries)} />
+        <VerbTrainingCard
+          label="变形训练"
+          total={DEFAULT_QUESTION_COUNT}
+          onStart={() => actions()?.start()}
+          onFreePractice={() => actions()?.free()}
+          onCustomStart={(forms, levels, directionMode) =>
+            actions()?.customStart(forms, levels, directionMode)
+          }
+          onCustomPractice={(forms, levels, directionMode) =>
+            actions()?.customPractice(forms, levels, directionMode)
+          }
+        />
         <RecentPracticeCard />
       </div>
+
+      <WrongBook onPractice={(entries) => actions()?.wrong(entries)} />
+
+      <StatsScreen />
     </div>
   );
 }

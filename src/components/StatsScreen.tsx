@@ -5,18 +5,13 @@ import { loadProgress } from "../storage/persistence";
 import type { RecentResult, RecentResultQuestion, UserProgress } from "../storage/progress";
 import { formatClock, formatPercent } from "../training/format";
 import RubyText from "./RubyText";
-import DataSettings from "./DataSettings";
 
 const verbById = new Map(verbs.map((v) => [v.id, v]));
 
-/** 学习进度：总体统计（含连续学习）+ 分形态正确率 + 弱项动词 + 历史成绩 + 数据管理 */
+/** 分形态正确率 + 弱项动词 + 历史成绩（总体统计在主页个人信息头，数据管理在主页底部） */
 export default function StatsScreen() {
-  const [progress, setProgress] = useState<UserProgress>(() => loadProgress());
+  const [progress] = useState<UserProgress>(() => loadProgress());
   const [selected, setSelected] = useState<RecentResult | null>(null);
-  const refresh = () => setProgress(loadProgress());
-
-  const accuracy = progress.totalQuestions === 0 ? 0 : progress.correctAnswers / progress.totalQuestions;
-  const bestAccuracy = progress.recentResults.reduce((m, r) => Math.max(m, r.accuracy), 0);
 
   const formStats = CONJUGATABLE_FORMS.map((f) => ({
     key: f as string,
@@ -32,35 +27,16 @@ export default function StatsScreen() {
 
   if (progress.totalSessions === 0) {
     return (
-      <>
-        <section style={cardStyle}>
-          <p style={{ color: "var(--text-secondary)", textAlign: "center", margin: 0 }}>
-            还没有训练记录。完成一次训练回合后，这里会显示正确率走势、弱项分析和历史成绩。
-          </p>
-        </section>
-        <DataSettings onChanged={refresh} />
-      </>
+      <section style={cardStyle}>
+        <p style={{ color: "var(--text-secondary)", textAlign: "center", margin: 0 }}>
+          还没有训练记录。完成一次训练回合后，这里会显示正确率走势、弱项分析和历史成绩。
+        </p>
+      </section>
     );
   }
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
-      <section style={cardStyle}>
-        <h3 style={sectionTitleStyle}>总体进度</h3>
-        <div style={statGridStyle}>
-          <StatBox label="训练局数" value={String(progress.totalSessions)} />
-          <StatBox label="累计题数" value={String(progress.totalQuestions)} />
-          <StatBox label="总正确率" value={formatPercent(accuracy)} />
-          <StatBox label="最佳单局" value={formatPercent(bestAccuracy)} />
-          <StatBox label="累计用时" value={formatClock(progress.totalElapsedMs)} />
-          <StatBox
-            label="火花连胜"
-            value={`🔥 ${progress.streak.current} 天`}
-            sub={`最长 ${progress.streak.longest} 天`}
-          />
-        </div>
-      </section>
-
       {formStats.length > 0 && (
         <section style={cardStyle}>
           <h3 style={sectionTitleStyle}>分形态正确率</h3>
@@ -138,8 +114,6 @@ export default function StatsScreen() {
         </div>
       </section>
 
-      <DataSettings onChanged={refresh} />
-
       {selected && <RecentResultDialog result={selected} onClose={() => setSelected(null)} />}
     </div>
   );
@@ -153,24 +127,6 @@ const cardStyle: React.CSSProperties = {
 };
 
 const sectionTitleStyle: React.CSSProperties = { margin: "0 0 12px", fontSize: 17 };
-
-const statGridStyle: React.CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(110px, 1fr))",
-  gap: 10,
-};
-
-function StatBox({ label, value, sub }: { label: string; value: string; sub?: string }) {
-  return (
-    <div style={{ border: "1px solid var(--border)", borderRadius: 8, padding: "12px 8px", backgroundColor: "var(--surface-subtle)", textAlign: "center" }}>
-      <div style={{ fontSize: 20, fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{value}</div>
-      <div style={{ color: "var(--text-secondary)", fontSize: 13, marginTop: 4 }}>
-        {label}
-        {sub && <div style={{ fontSize: 12, color: "var(--text-tertiary)" }}>{sub}</div>}
-      </div>
-    </div>
-  );
-}
 
 function AccuracyBar({
   label,
